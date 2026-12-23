@@ -1,0 +1,43 @@
+[package]
+name = "pgkrama"
+description = "A PostgreSQL client for macOS where row edits cannot silently damage data"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+default-run = "pgkrama"
+
+[features]
+# Auto-update. Compiled into release builds only (`tauri.release.conf.json` adds the updater's public
+# key and endpoint); without that configuration the plugin cannot start.
+updater = ["dep:tauri-plugin-updater", "dep:tauri-plugin-process"]
+
+[lib]
+name = "pgkrama_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+pgkrama-core = { path = "../crates/core" }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+tauri = { version = "2.11.6", features = [] }
+tauri-plugin-clipboard-manager = "2.3.3"
+tauri-plugin-dialog = "2.7.3"
+tauri-plugin-process = { version = "2", optional = true }
+tauri-plugin-updater = { version = "2", optional = true }
+tauri-plugin-window-state = "2.4.1"
+tokio = { version = "1.55.0", features = ["rt-multi-thread", "macros", "sync", "time"] }
+tracing = "0.1.45"
+tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
+uuid = { version = "1.26.1", features = ["v4"] }
+
+[dev-dependencies]
+axum = "0.8.9"
+futures-util = "0.3.34"
+tauri = { version = "2.11.6", features = ["test"] }
+tokio-stream = { version = "0.1.19", features = ["sync"] }
+tower-http = { version = "0.7.1", features = ["cors"] }

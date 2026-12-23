@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <clipPath id="body"><rect x="292" y="300" width="440" height="500"/></clipPath>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#138476"/>
+      <stop offset="1" stop-color="#0a544c"/>
+    </linearGradient>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#bg)"/>
+  <!-- a database cylinder -->
+  <path d="M292 330 v330 c0 62 98 110 220 110 s220 -48 220 -110 V330 z" fill="#ffffff"/>
+  <ellipse cx="512" cy="330" rx="220" ry="92" fill="#ffffff"/>
+  <ellipse cx="512" cy="330" rx="220" ry="92" fill="none" stroke="#0b5f56" stroke-width="26"/>
+  <g clip-path="url(#body)" fill="none" stroke="#0b5f56" stroke-width="26">
+    <path d="M292 470 c0 62 98 110 220 110 s220 -48 220 -110"/>
+    <path d="M292 600 c0 62 98 110 220 110 s220 -48 220 -110"/>
+  </g>
+</svg>

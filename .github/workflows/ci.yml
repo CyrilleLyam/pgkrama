@@ -1,0 +1,69 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+  # A missing database is a failure here, never a silent skip.
+  PGKRAMA_REQUIRE_DB: "1"
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # The database core on every PostgreSQL version the project supports. Linux has Docker, which the
+  # test scripts use; the core crate does not need Tauri's system libraries.
+  core:
+    name: core on PostgreSQL ${{ matrix.pg }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        pg: ["15", "16", "17", "18"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Start PostgreSQL ${{ matrix.pg }}
+        run: scripts/test-db.sh up ${{ matrix.pg }}
+      - name: Start PostgreSQL with TLS
+        if: matrix.pg == '18'
+        run: scripts/test-db.sh tls-up
+      - name: Test
+        run: |
+          eval "$(scripts/test-db.sh env ${{ matrix.pg }})"
+          if [ "${{ matrix.pg }}" = "18" ]; then eval "$(scripts/test-db.sh tls-env)"; fi
+          cargo test -p pgkrama-core -- --test-threads=4
+
+  # The app, the formatting, the front end and the browser tests, on the platform the app is for.
+  app:
+    name: app (macOS)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Rust tests that need no database (the app layer and the Tauri command layer)
+        env:
+          PGKRAMA_REQUIRE_DB: ""
+        run: cargo test -p pgkrama
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm exec playwright install webkit chromium
+      - run: pnpm test:ui
+      - name: The app builds and bundles
+        run: pnpm tauri build --debug --bundles app
