@@ -31,12 +31,11 @@ jobs:
       - name: Start PostgreSQL ${{ matrix.pg }}
         run: scripts/test-db.sh up ${{ matrix.pg }}
       - name: Start PostgreSQL with TLS
-        if: matrix.pg == '18'
         run: scripts/test-db.sh tls-up
       - name: Test
         run: |
           eval "$(scripts/test-db.sh env ${{ matrix.pg }})"
-          if [ "${{ matrix.pg }}" = "18" ]; then eval "$(scripts/test-db.sh tls-env)"; fi
+          eval "$(scripts/test-db.sh tls-env)"
           cargo test -p pgkrama-core -- --test-threads=4
 
   # The app, the formatting, the front end and the browser tests, on the platform the app is for.
@@ -50,6 +49,8 @@ jobs:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
       - uses: pnpm/action-setup@v4
+        with:
+          version: 12.26.0
       - uses: actions/setup-node@v4
         with:
           node-version: 22

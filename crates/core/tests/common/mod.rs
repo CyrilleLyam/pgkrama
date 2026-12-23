@@ -27,7 +27,7 @@ fn db_from_env(var: &str) -> Option<TestDb> {
     let raw = match std::env::var(var) {
         Ok(v) => v,
         Err(_) => {
-            if std::env::var("PGKRAMA_REQUIRE_DB").is_ok() {
+            if std::env::var("PGKRAMA_REQUIRE_DB").is_ok_and(|v| !v.is_empty()) {
                 panic!("{var} is not set, but PGKRAMA_REQUIRE_DB demands a database");
             }
             return None;

@@ -21,7 +21,10 @@ fn test_db() -> Option<Db> {
     let raw = match std::env::var("PGKRAMA_TEST_PG") {
         Ok(v) => v,
         Err(_) => {
-            assert!(std::env::var("PGKRAMA_REQUIRE_DB").is_err(), "PGKRAMA_TEST_PG is required here");
+            assert!(
+                !std::env::var("PGKRAMA_REQUIRE_DB").is_ok_and(|v| !v.is_empty()),
+                "PGKRAMA_TEST_PG is required here"
+            );
             return None;
         }
     };

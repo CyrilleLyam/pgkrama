@@ -153,7 +153,7 @@ fn responses_have_the_shapes_types_ts_expects() {
 #[test]
 fn a_real_session_through_the_command_layer() {
     let Ok(raw) = std::env::var("PGKRAMA_TEST_PG") else {
-        assert!(std::env::var("PGKRAMA_REQUIRE_DB").is_err(), "PGKRAMA_TEST_PG is required here");
+        assert!(!std::env::var("PGKRAMA_REQUIRE_DB").is_ok_and(|v| !v.is_empty()), "PGKRAMA_TEST_PG is required here");
         eprintln!("skipped: set PGKRAMA_TEST_PG");
         return;
     };
