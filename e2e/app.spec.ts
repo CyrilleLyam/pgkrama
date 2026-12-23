@@ -418,3 +418,99 @@ test.describe('cancelling is never lost', () => {
     await expect(page.getByRole('button', { name: /^Run statement/ })).toBeVisible();
   });
 });
+
+test.describe('the grid answers a real keyboard and the native Copy command', () => {
+  const lastCopied = (page: Page) => page.evaluate(() => (window as unknown as { __lastCopied?: string }).__lastCopied ?? null);
+
+  test('typing into a cell editor works with real key presses, not only fill()', async ({ page }) => {
+    await connect(page);
+    await openOrders(page);
+    await cell(page, '90410', 5).dblclick();
+    const editor = cellEditor(page, 'note');
+    await expect(editor).toBeFocused();
+    await page.keyboard.type('Replaced by typing');
+    await expect(editor).toHaveValue('Replaced by typing');
+    await page.keyboard.press('Enter');
+    await expect(cell(page, '90410', 5)).toHaveText('Replaced by typing');
+    await expect(cell(page, '90410', 5)).toHaveClass(/edited/);
+  });
+
+  test('command-C copies the selected cell and shift-command-C the whole row', async ({ page }) => {
+    await connect(page);
+    await openOrders(page);
+    await cell(page, '90410', 5).click();
+    await page.keyboard.press('Meta+c');
+    await expect.poll(() => lastCopied(page)).toBe('Arrived damaged');
+    await expect(page.getByRole('status').filter({ hasText: 'Copied' })).toBeVisible();
+    await page.keyboard.press('Meta+Shift+c');
+    await expect.poll(async () => (await lastCopied(page))?.split('\t')[0]).toBe('90410');
+    const columns = (await page.getByRole('columnheader').count()) - 1;
+    expect((await lastCopied(page))!.split('\t')).toHaveLength(columns);
+  });
+
+  test('shortcuts still work when a non-Latin keyboard layout is active', async ({ page }) => {
+    await connect(page);
+    await openOrders(page);
+    await cell(page, '90410', 5).click();
+    await page.evaluate(() => {
+      document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ឈ', code: 'KeyC', metaKey: true, bubbles: true, cancelable: true }));
+    });
+    await expect.poll(() => lastCopied(page)).toBe('Arrived damaged');
+  });
+
+  test('the native Copy command, which the Edit menu triggers, copies the selected cell', async ({ page }) => {
+    await connect(page);
+    await openOrders(page);
+    await cell(page, '90410', 5).click();
+    expect(await page.evaluate(() => document.queryCommandEnabled('copy'))).toBe(true);
+    const outcome = await page.evaluate(() => {
+      const data = new DataTransfer();
+      const event = new ClipboardEvent('copy', { clipboardData: data, bubbles: true, cancelable: true });
+      document.activeElement!.dispatchEvent(event);
+      return { prevented: event.defaultPrevented, text: data.getData('text/plain') };
+    });
+    expect(outcome.prevented).toBe(true);
+    expect(outcome.text).toBe('Arrived damaged');
+  });
+
+  test('F2 starts editing the selected cell, and typing a character replaces its content', async ({ page }) => {
+    await connect(page);
+    await openOrders(page);
+    await cell(page, '90410', 5).click();
+    await page.keyboard.press('F2');
+    const editor = cellEditor(page, 'note');
+    await expect(editor).toBeFocused();
+    await expect(editor).toHaveValue('Arrived damaged');
+    await page.keyboard.press('Escape');
+    await expect(editor).toHaveCount(0);
+    await expect(page.getByRole('grid', { name: 'public.orders' })).toBeFocused();
+    await page.keyboard.type('Typed straight in');
+    await expect(editor).toHaveValue('Typed straight in');
+    await page.keyboard.press('Enter');
+    await expect(cell(page, '90410', 5)).toHaveText('Typed straight in');
+    await expect(cell(page, '90410', 5)).toHaveClass(/edited/);
+  });
+
+  test('a query result says it is read-only instead of ignoring the double-click, and still copies', async ({ page }) => {
+    await connect(page);
+    await page.locator('.cm-content').click();
+    await page.keyboard.type('select 1 as one');
+    await page.keyboard.press('Meta+Enter');
+    const result = page.getByRole('grid', { name: 'Query result' });
+    await expect(result.locator('.grid-row')).toHaveCount(1);
+    const first = result.locator('.grid-row [data-col="0"]');
+    await first.dblclick();
+    await expect(page.getByRole('status').filter({ hasText: 'Query results are read-only' })).toBeVisible();
+    await page.keyboard.press('Meta+c');
+    await expect.poll(() => lastCopied(page)).toBe(await first.innerText());
+  });
+
+  test('a clipboard that refuses is reported, never silent', async ({ page }) => {
+    await connect(page);
+    await openOrders(page);
+    await page.evaluate(() => (window as unknown as { __mock: { setCopyFails(fails: boolean): void } }).__mock.setCopyFails(true));
+    await cell(page, '90410', 5).click();
+    await page.keyboard.press('Meta+c');
+    await expect(page.getByRole('status').filter({ hasText: /^(Copied|Could not copy: )/ })).toBeVisible();
+  });
+});

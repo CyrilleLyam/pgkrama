@@ -1,5 +1,4 @@
 import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react';
-import { backend } from '../api/backend';
 import type { CatalogColumn, CellInput, Filter, FilterOp, Relation } from '../api/types';
 import { toTsv } from '../lib/csv';
 import { isReadOnlyColumn, isWritableOnInsert, whyNotEditable, whyReadOnly } from '../lib/editable';
@@ -9,7 +8,7 @@ import { RowStore, useRowStore } from '../lib/rowStore';
 import { countChanges, defaultLabel, insertCell, loadedCell, rowKeyOf, rowStatus } from '../lib/staging';
 import { type TableTab, relationOf, useApp } from '../state/store';
 import { DetailsPanel } from './DetailsPanel';
-import { Grid, type GridColumn, type RowModel, fitColumns } from './Grid';
+import { type CopyScope, Grid, type GridColumn, type RowModel, fitColumns } from './Grid';
 import { ErrorBanner } from './QueryView';
 
 const emptyStore = new RowStore();
@@ -17,17 +16,23 @@ const emptyStore = new RowStore();
 interface CellEditorProps {
   column: CatalogColumn;
   initial: string | null;
+  typed?: string;
   onCommit(input: CellInput, move?: 'right' | 'down'): void;
   onCancel(): void;
 }
 
-function CellEditor({ column, initial, onCommit, onCancel }: CellEditorProps) {
-  const [value, setValue] = useState(initial ?? '');
+function CellEditor({ column, initial, typed, onCommit, onCancel }: CellEditorProps) {
+  const options = column.typeKind === 'enum' && column.enumLabels ? column.enumLabels : column.typeName === 'bool' ? ['true', 'false'] : null;
+  const seeded = options === null ? typed : undefined;
+  const [value, setValue] = useState(seeded ?? initial ?? '');
   const done = useRef(false);
   const input = useRef<HTMLInputElement & HTMLSelectElement>(null);
   useEffect(() => {
-    input.current?.focus();
-    input.current?.select?.();
+    const el = input.current;
+    if (!el) return;
+    el.focus();
+    if (seeded === undefined) el.select?.();
+    else el.setSelectionRange?.(seeded.length, seeded.length);
   }, []);
 
   const finish = (result: CellInput | null, move?: 'right' | 'down') => {
@@ -37,7 +42,6 @@ function CellEditor({ column, initial, onCommit, onCancel }: CellEditorProps) {
     else onCancel();
   };
 
-  const options = column.typeKind === 'enum' && column.enumLabels ? column.enumLabels : column.typeName === 'bool' ? ['true', 'false'] : null;
   if (options) {
     const labels = !column.notNull ? [...options, null] : options;
     return (
@@ -207,9 +211,13 @@ export function TableView({ tab }: { tab: TableTab }) {
   const rows = statement?.store ?? emptyStore;
   useRowStore(rows);
 
-  const [editing, setEditing] = useState<{ row: number; col: number } | null>(null);
+  const [editing, setEditing] = useState<{ row: number; col: number; typed?: string } | null>(null);
   const wrapper = useRef<HTMLDivElement>(null);
-  const focusGrid = () => requestAnimationFrame(() => wrapper.current?.querySelector<HTMLElement>('.grid')?.focus());
+  const focusGrid = () =>
+    requestAnimationFrame(() => {
+      if (wrapper.current?.querySelector('.cell-editor')) return;
+      wrapper.current?.querySelector<HTMLElement>('.grid')?.focus();
+    });
 
   const sampled = Math.min(rows.length, 100);
   const fitted = useMemo(
@@ -286,18 +294,18 @@ export function TableView({ tab }: { tab: TableTab }) {
     return row ? loadedCell(staging, rowKeyOf(relation, row), row, c).value : null;
   };
 
-  const startEdit = (row: number, col: number) => {
+  const startEdit = (row: number, col: number, typed?: string) => {
     const column = relation.columns[col]!;
     if (!canEdit) {
-      store.showToast(reason ?? 'The table changed since it was loaded. Refresh the schema to edit it.');
+      if (typed === undefined) store.showToast(reason ?? 'The table changed since it was loaded. Refresh the schema to edit it.');
       return;
     }
     if (row >= insertCount && rowStatus(staging, rowKeyOf(relation, rows.rows[row - insertCount] ?? [])) === 'deleted') return;
     if (isReadOnlyColumn(column) && !(row < insertCount && isWritableOnInsert(column))) {
-      store.showToast(whyReadOnly(column));
+      if (typed === undefined) store.showToast(whyReadOnly(column));
       return;
     }
-    setEditing({ row, col });
+    setEditing({ row, col, typed });
   };
 
   const commit = (row: number, col: number, input: CellInput, move?: 'right' | 'down') => {
@@ -325,13 +333,14 @@ export function TableView({ tab }: { tab: TableTab }) {
       deleteSelected();
       return true;
     }
-    if (e.metaKey && e.key === 'c' && tab.selectedRow !== null) {
-      const row = tab.selectedRow;
-      const text = e.shiftKey ? toTsv([relation.columns.map((_, c) => currentText(row, c))]) : (currentText(row, tab.selectedCol) ?? '');
-      void backend().copyText(text).then(() => store.showToast('Copied'));
-      return true;
-    }
     return false;
+  };
+
+  const copyText = (scope: CopyScope): string | null => {
+    const row = tab.selectedRow;
+    if (row === null) return null;
+    if (scope === 'row') return toTsv([relation.columns.map((_, c) => currentText(row, c))]);
+    return currentText(row, tab.selectedCol ?? 0) ?? '';
   };
 
   const onHeaderClick = (col: number) => {
@@ -364,7 +373,7 @@ export function TableView({ tab }: { tab: TableTab }) {
               selectedCol={tab.selectedCol}
               editing={editing}
               renderEditor={(row, col) => (
-                <CellEditor column={relation.columns[col]!} initial={currentText(row, col)} onCommit={(input, move) => commit(row, col, input, move)} onCancel={() => { setEditing(null); focusGrid(); }} />
+                <CellEditor column={relation.columns[col]!} initial={currentText(row, col)} typed={editing?.typed} onCommit={(input, move) => commit(row, col, input, move)} onCancel={() => { setEditing(null); focusGrid(); }} />
               )}
               onSelect={(row, col) => {
                 setEditing(null);
@@ -375,6 +384,7 @@ export function TableView({ tab }: { tab: TableTab }) {
               onResize={(col, width) => store.setColumnWidth(tab.id, relation.columns[col]!.name, width)}
               onNearEnd={() => void store.fetchMore(tab.id)}
               onKey={onKey}
+              copyText={copyText}
               empty={tab.results.running ? 'Loading rows…' : tab.request.filters.length > 0 ? 'No rows match these filters.' : 'This table has no rows.'}
             />
           </div>

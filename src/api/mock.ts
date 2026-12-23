@@ -70,6 +70,7 @@ export function mockBackend(): Backend {
   let counter = 0;
   let sessionDelay = 0;
   let runStartDelay = 0;
+  let copyFails = false;
   const statusHandlers = new Set<(e: { sessionId: string; txStatus: TxStatus; cursorOpen: boolean; reason: string }) => void>();
 
   const session = (id: string): Session => sessions.get(id) ?? fail('This tab\'s session has ended. Reopen the tab.', { kind: 'invalid' });
@@ -378,6 +379,7 @@ export function mockBackend(): Backend {
       return '/Users/me/certs/ca.pem';
     },
     async copyText(text) {
+      if (copyFails) throw new Error('clipboard permission denied');
       (window as unknown as { __lastCopied?: string }).__lastCopied = text;
       try {
         await navigator.clipboard?.writeText(text);
@@ -392,6 +394,9 @@ export function mockBackend(): Backend {
     },
     setRunStartDelay(ms: number) {
       runStartDelay = ms;
+    },
+    setCopyFails(fails: boolean) {
+      copyFails = fails;
     },
     setOrderCell(id: string, column: string, value: string | null) {
       const row = orders.find((r) => r[0] === id);

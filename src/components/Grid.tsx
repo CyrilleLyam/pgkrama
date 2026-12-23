@@ -1,5 +1,7 @@
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode, useEffect, useRef, useState } from 'react';
+import { shortcutKey } from '../lib/keys';
+import { copyAndTell } from '../state/clipboard';
 
 export const ROW_HEIGHT = 28;
 const ROW_NUMBER_WIDTH = 52;
@@ -28,6 +30,8 @@ export interface RowModel {
   cell(col: number): CellContent;
 }
 
+export type CopyScope = 'cell' | 'row';
+
 interface GridProps {
   columns: GridColumn[];
   rowCount: number;
@@ -38,19 +42,24 @@ interface GridProps {
   editing: { row: number; col: number } | null;
   renderEditor?: (row: number, col: number) => ReactNode;
   onSelect(row: number, col: number): void;
-  onActivate?(row: number, col: number): void;
+  onActivate?(row: number, col: number, typed?: string): void;
   onHeaderClick?(col: number): void;
   onResize?(col: number, width: number): void;
   onNearEnd?(): void;
   onKey?(e: KeyboardEvent<HTMLDivElement>): boolean;
+  copyText?(scope: CopyScope): string | null;
   empty?: ReactNode;
   label: string;
+}
+
+function isTyping(e: KeyboardEvent<HTMLDivElement>): boolean {
+  return e.key.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey && !e.nativeEvent.isComposing;
 }
 
 export function Grid(props: GridProps) {
   const {
     columns, rowCount, version, row, selectedRow, selectedCol, editing, renderEditor, onSelect, onActivate,
-    onHeaderClick, onResize, onNearEnd, onKey, empty, label,
+    onHeaderClick, onResize, onNearEnd, onKey, copyText, empty, label,
   } = props;
   const scroller = useRef<HTMLDivElement>(null);
 
@@ -87,6 +96,35 @@ export function Grid(props: GridProps) {
     if (selectedRow !== null) virtualizer.scrollToIndex(selectedRow, { align: 'auto' });
   }, [selectedRow, virtualizer]);
 
+  const latest = useRef({ copyText, selected: selectedRow !== null, editing: editing !== null });
+  latest.current = { copyText, selected: selectedRow !== null, editing: editing !== null };
+
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    const wanted = () => {
+      const s = latest.current;
+      return s.copyText !== undefined && s.selected && !s.editing && el.contains(document.activeElement);
+    };
+    const onBeforeCopy = (e: Event) => {
+      if (wanted()) e.preventDefault();
+    };
+    const onCopy = (e: ClipboardEvent) => {
+      if (!wanted()) return;
+      const text = latest.current.copyText!('cell');
+      if (text === null) return;
+      e.preventDefault();
+      e.clipboardData?.setData('text/plain', text);
+      copyAndTell(text);
+    };
+    document.addEventListener('beforecopy', onBeforeCopy);
+    document.addEventListener('copy', onCopy);
+    return () => {
+      document.removeEventListener('beforecopy', onBeforeCopy);
+      document.removeEventListener('copy', onCopy);
+    };
+  }, []);
+
   const locate = (target: EventTarget | null): { row: number; col: number } | null => {
     const cell = (target as HTMLElement | null)?.closest<HTMLElement>('[data-col]');
     const rowEl = cell?.closest<HTMLElement>('[data-row]');
@@ -116,6 +154,14 @@ export function Grid(props: GridProps) {
       if (rowCount === 0) return;
       onSelect(Math.max(0, Math.min(rowCount - 1, r)), Math.max(0, Math.min(columns.length - 1, c)));
     };
+    if (e.metaKey && !e.altKey && !e.ctrlKey && shortcutKey(e) === 'c') {
+      const text = copyText?.(e.shiftKey ? 'row' : 'cell') ?? null;
+      if (text !== null) {
+        e.preventDefault();
+        copyAndTell(text);
+      }
+      return;
+    }
     if (e.metaKey && e.key === 'ArrowUp') return move(0, col);
     if (e.metaKey && e.key === 'ArrowDown') return move(rowCount - 1, col);
     switch (e.key) {
@@ -128,13 +174,19 @@ export function Grid(props: GridProps) {
       case 'Home': return move(row, 0);
       case 'End': return move(row, columns.length - 1);
       case 'Enter':
+      case 'F2':
         if (selectedRow !== null) {
           e.preventDefault();
           onActivate?.(selectedRow, col);
         }
         return;
       default:
-        if (onKey?.(e)) e.preventDefault();
+        if (onKey?.(e)) {
+          e.preventDefault();
+        } else if (selectedRow !== null && onActivate && isTyping(e)) {
+          e.preventDefault();
+          onActivate(selectedRow, col, e.key);
+        }
     }
   };
 

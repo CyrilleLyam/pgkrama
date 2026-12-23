@@ -633,6 +633,8 @@ button {
   font: inherit;
   color: var(--ink);
   outline: none;
+  user-select: text;
+  -webkit-user-select: text;
 }
 .grid-empty {
   padding: 28px 18px;

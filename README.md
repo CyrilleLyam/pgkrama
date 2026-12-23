@@ -64,10 +64,15 @@ The first build compiles Tauri and takes a few minutes.
 | ⌘T / ⌘W | New query tab / close the tab |
 | ⌘S | Table: review changes. Query: save the query |
 | ⌘I | Add a row |
+| ⌘C / ⇧⌘C | Copy the selected cell / the whole row as tab-separated text. Edit → Copy copies the cell |
+| ↩, F2, or just start typing | Edit the selected cell (tables only; query results are read-only) |
 | Space | Show or hide the row details |
 | Delete | Mark the selected row for deletion |
 | ⌘R | Reload the table |
 | ⌘1 … ⌘9, ⇧⌘[ / ⇧⌘] | Switch tabs |
+
+Shortcuts follow the key you press, not the character your layout types, so they keep working
+when a non-Latin layout such as Khmer is active.
 
 ## Tests
 

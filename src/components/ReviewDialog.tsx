@@ -1,7 +1,7 @@
-import { backend } from '../api/backend';
 import type { Change, ChangeKind, PlannedChange, Relation, Row } from '../api/types';
 import { plural } from '../lib/format';
 import { describeChange } from '../lib/staging';
+import { copyAndTell } from '../state/clipboard';
 import { type TableTab, relationOf, useApp } from '../state/store';
 import { EnvBadge } from './EnvBadge';
 import { Modal } from './Modal';
@@ -95,7 +95,7 @@ export function ReviewDialog() {
 
   const copySql = () => {
     const sql = (review.plan?.changes ?? []).map((c) => c.displaySql).join('\n\n');
-    void backend().copyText(sql).then(() => useApp.getState().showToast('Copied the SQL'));
+    copyAndTell(sql, 'Copied the SQL');
   };
 
   const saveLabel = review.saving ? 'Saving…' : production ? `Save ${plural(total, 'change')} to production` : `Save ${plural(total, 'change')}`;

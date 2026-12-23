@@ -268,6 +268,73 @@ async fn an_update_changes_exactly_one_row() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_table_keyed_by_uuid_edits_inserts_and_deletes_like_any_other() {
+    let db = db_or_skip!();
+    let w = World::new(&db).await;
+    w.fx.sql(
+        "create table {s}.requests (
+           id uuid primary key default gen_random_uuid(),
+           service_code text not null,
+           client text not null,
+           created_at timestamptz not null default now(),
+           updated_at timestamptz not null default now(),
+           created_by text not null default 'system',
+           submitted_at timestamptz
+         )",
+    )
+    .await;
+    w.fx.sql(
+        "insert into {s}.requests (id, service_code, client, created_at, updated_at, submitted_at) values
+           ('00000000-0000-4000-8000-000000000001', '01', 'example/gov/client-a',
+            '2026-01-02 03:04:05.123456+00', '2026-01-03 04:05:06.654321+00', '2026-01-02 03:04:05.111111+00'),
+           ('00000000-0000-4000-8000-000000000002', '01', 'example/gov/client-a',
+            '2026-01-02 03:04:06.223344+00', '2026-01-03 04:05:07.123123+00', null)",
+    )
+    .await;
+    let rel = w.relation("requests").await;
+    assert_eq!(rel.primary_key, ["id"]);
+    assert!(rel.columns.iter().any(|c| c.name == "id" && c.is_primary_key));
+    let before = w.load(&rel).await;
+    assert_eq!(before.len(), 2);
+    let id = before[1][0].clone().unwrap();
+
+    let change =
+        [update("u1", key("id", &id), vec![edit("client", Some("example/gov/client-a"), t("example/gov/client-b"))])];
+    let applied = saved(w.save(&rel, &change).await);
+    let row = applied[0].row.clone().unwrap();
+    assert_eq!(row[2].as_deref(), Some("example/gov/client-b"));
+    assert_eq!(row[3], before[1][3], "a timestamp that was not edited comes back exactly as it was");
+    assert_eq!(row[4], before[1][4]);
+    assert_eq!(w.load(&rel).await[0], before[0], "the other row is untouched");
+
+    let stamp = "2027-01-02 03:04:05.123456+00";
+    saved(w.save(&rel, &[update("u2", key("id", &id), vec![edit("updated_at", row[4].as_deref(), t(stamp))])]).await);
+    let check =
+        format!("select (updated_at = '{stamp}'::timestamptz)::text from {}.requests where id = '{id}'", w.fx.schema);
+    assert_eq!(scalar(&w.reader, &check).await.as_deref(), Some("true"));
+
+    w.fx.sql(&format!("update {{s}}.requests set client = 'someone-else' where id = '{id}'")).await;
+    let stale = [update("u3", key("id", &id), vec![edit("client", Some("example/gov/client-b"), t("mine"))])];
+    match w.save(&rel, &stale).await {
+        ApplyOutcome::Conflict { current: Some(current), matched: 0, .. } => {
+            assert_eq!(current[2].as_deref(), Some("someone-else"))
+        }
+        other => panic!("{other:?}"),
+    }
+
+    let inserted =
+        saved(w.save(&rel, &[insert("i1", vec![("service_code", t("02")), ("client", t("example/gov/new"))])]).await);
+    let new_id = inserted[0].row.as_ref().unwrap()[0].as_deref().unwrap();
+    assert_eq!(new_id.len(), 36, "the database generated the uuid: {new_id}");
+    assert_eq!(w.count("requests").await, 3);
+
+    saved(w.save(&rel, &[delete("d1", key("id", &id))]).await);
+    assert_eq!(w.count("requests").await, 2);
+    assert_eq!(w.writer.tx_status(), TxStatus::Idle);
+    w.fx.cleanup().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_failing_change_rolls_back_the_whole_batch() {
     let db = db_or_skip!();
     let (w, rel) = orders(&db).await;

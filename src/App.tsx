@@ -9,6 +9,7 @@ import { TabStrip } from './components/TabStrip';
 import { TableView } from './components/TableView';
 import { Toast } from './components/Toast';
 import { Toolbar } from './components/Toolbar';
+import { shortcutKey } from './lib/keys';
 import { selectActiveTab, useApp } from './state/store';
 
 function useShortcuts() {
@@ -19,12 +20,13 @@ function useShortcuts() {
       if (!s.active) return;
       const tab = selectActiveTab(s);
       const handled = (): void => e.preventDefault();
+      const key = shortcutKey(e);
 
-      if (e.shiftKey && (e.key === '[' || e.key === '{')) return handled(), s.cycleTab(-1);
-      if (e.shiftKey && (e.key === ']' || e.key === '}')) return handled(), s.cycleTab(1);
+      if (e.shiftKey && (key === '[' || key === '{')) return handled(), s.cycleTab(-1);
+      if (e.shiftKey && (key === ']' || key === '}')) return handled(), s.cycleTab(1);
       if (e.shiftKey) return;
 
-      switch (e.key.toLowerCase()) {
+      switch (key) {
         case 'p':
           return handled(), s.setPalette(!s.paletteOpen);
         case 't':
@@ -49,8 +51,8 @@ function useShortcuts() {
           if (tab) return handled(), void s.cancelRun(tab.id);
           return;
         default:
-          if (/^[1-9]$/.test(e.key)) {
-            const target = s.tabs[Number(e.key) - 1];
+          if (/^[1-9]$/.test(key)) {
+            const target = s.tabs[Number(key) - 1];
             if (target) return handled(), s.selectTab(target.id);
           }
       }

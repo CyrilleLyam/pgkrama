@@ -1,12 +1,12 @@
-import { type KeyboardEvent, type PointerEvent, useEffect, useMemo, useRef, useState } from 'react';
-import { backend } from '../api/backend';
+import { type PointerEvent, useEffect, useMemo, useRef, useState } from 'react';
 import type { ErrorPayload } from '../api/types';
 import { toCsv, toTsv } from '../lib/csv';
 import { formatCount, formatDuration, isNumericType, plural } from '../lib/format';
 import { type StatementResult, useResultSet } from '../lib/results';
 import { RowStore, useRowStore } from '../lib/rowStore';
+import { copyAndTell } from '../state/clipboard';
 import { type QueryTab, useApp } from '../state/store';
-import { Grid, type GridColumn, type RowModel, fitColumns } from './Grid';
+import { type CopyScope, Grid, type GridColumn, type RowModel, fitColumns } from './Grid';
 import { SqlEditor } from './SqlEditor';
 
 function useElapsed(active: boolean): number {
@@ -50,7 +50,6 @@ export function ErrorBanner({ error, prefix = '' }: { error: ErrorPayload; prefi
 
 function ResultGrid({ statement, tabId }: { statement: StatementResult; tabId: string }) {
   useRowStore(statement.store);
-  const copyText = (text: string) => void backend().copyText(text).then(() => useApp.getState().showToast('Copied'));
   const [selected, setSelected] = useState<{ row: number; col: number } | null>(null);
   const [widths, setWidths] = useState<Record<string, number>>({});
 
@@ -73,12 +72,17 @@ function ResultGrid({ statement, tabId }: { statement: StatementResult; tabId: s
     cell: (c) => ({ text: statement.store.rows[i]?.[c] ?? null }),
   });
 
-  const onKey = (e: KeyboardEvent<HTMLDivElement>): boolean => {
-    if (!(e.metaKey && e.key === 'c') || !selected) return false;
+  const copyText = (scope: CopyScope): string | null => {
+    if (!selected) return null;
     const row = statement.store.rows[selected.row];
-    if (!row) return false;
-    copyText(e.shiftKey ? toTsv([row]) : (row[selected.col] ?? ''));
-    return true;
+    if (!row) return null;
+    return scope === 'row' ? toTsv([row]) : (row[selected.col] ?? '');
+  };
+
+  const explainReadOnly = (_row: number, _col: number, typed?: string) => {
+    if (typed === undefined) {
+      useApp.getState().showToast('Query results are read-only. Open the table from the sidebar, or press ⌘P, to edit its rows.');
+    }
   };
 
   return (
@@ -94,7 +98,8 @@ function ResultGrid({ statement, tabId }: { statement: StatementResult; tabId: s
       onSelect={(row, col) => setSelected({ row, col })}
       onResize={(col, width) => setWidths((w) => ({ ...w, [`${col}`]: width }))}
       onNearEnd={() => void useApp.getState().fetchMore(tabId)}
-      onKey={onKey}
+      onActivate={explainReadOnly}
+      copyText={copyText}
       empty={statement.status === 'running' ? 'Waiting for the first rows…' : 'This statement returned no rows.'}
     />
   );
@@ -131,10 +136,8 @@ function ResultsPanel({ tab }: { tab: QueryTab }) {
   const copyCsv = () => {
     if (!statement) return;
     const csv = toCsv(statement.columns.map((c) => c.name), statement.store.rows);
-    void backend().copyText(csv).then(() => {
-      const more = statement.hasMore ? ` The ${formatCount(statement.store.length)} rows loaded so far were copied.` : '';
-      useApp.getState().showToast(`Copied ${plural(statement.store.length, 'row')} as CSV.${more}`);
-    });
+    const more = statement.hasMore ? ` The ${formatCount(statement.store.length)} rows loaded so far were copied.` : '';
+    copyAndTell(csv, `Copied ${plural(statement.store.length, 'row')} as CSV.${more}`);
   };
 
   return (
