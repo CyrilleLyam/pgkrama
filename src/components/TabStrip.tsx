@@ -11,7 +11,7 @@ export function TabStrip() {
   return (
     <div className="tabs" role="tablist" aria-label="Open tabs">
       {tabs.map((tab) => {
-        const edits = tab.kind === 'table' ? countChanges(tab.staging).total : 0;
+        const edits = countChanges(tab.staging).total;
         const active = tab.id === activeId;
         return (
           <div

@@ -19,7 +19,7 @@ describe('ResultSet', () => {
   it('builds a result from the event stream', () => {
     const rs = run([
       { event: 'statementStart', index: 0, verb: 'SELECT' },
-      { event: 'columns', index: 0, columns: [{ name: 'id', typeName: 'int8', typeOid: 20 }] },
+      { event: 'columns', index: 0, columns: [{ name: 'id', typeName: 'int8', typeOid: 20, tableOid: 0, columnId: 0 }] },
       { event: 'rows', index: 0, rows: [['1'], ['2']] },
       { event: 'rows', index: 0, rows: [['3']] },
       done({ commandRows: 3, rowsReturned: 3, hasMore: true, cursorId: 7 }),
@@ -37,7 +37,7 @@ describe('ResultSet', () => {
   it('shows the last statement that returned rows', () => {
     const rs = run([
       { event: 'statementStart', index: 0, verb: 'SELECT' },
-      { event: 'columns', index: 0, columns: [{ name: 'a', typeName: 'int4', typeOid: 23 }] },
+      { event: 'columns', index: 0, columns: [{ name: 'a', typeName: 'int4', typeOid: 23, tableOid: 0, columnId: 0 }] },
       done(),
       { event: 'statementStart', index: 1, verb: 'UPDATE' },
       done({ index: 1, verb: 'UPDATE', commandRows: 3 }),
@@ -50,7 +50,7 @@ describe('ResultSet', () => {
   it('fetches further pages into the same statement', () => {
     const rs = run([
       { event: 'statementStart', index: 0, verb: 'SELECT' },
-      { event: 'columns', index: 0, columns: [{ name: 'a', typeName: 'int4', typeOid: 23 }] },
+      { event: 'columns', index: 0, columns: [{ name: 'a', typeName: 'int4', typeOid: 23, tableOid: 0, columnId: 0 }] },
       { event: 'rows', index: 0, rows: [['1']] },
       done({ hasMore: true, cursorId: 4 }),
     ]);
@@ -66,7 +66,7 @@ describe('ResultSet', () => {
   it('marks the failing statement and keeps its rows', () => {
     const rs = run([
       { event: 'statementStart', index: 0, verb: 'SELECT' },
-      { event: 'columns', index: 0, columns: [{ name: 'a', typeName: 'int4', typeOid: 23 }] },
+      { event: 'columns', index: 0, columns: [{ name: 'a', typeName: 'int4', typeOid: 23, tableOid: 0, columnId: 0 }] },
       { event: 'rows', index: 0, rows: [['1'], ['2']] },
       { event: 'error', index: 0, error: dbError('division by zero') },
       { event: 'scriptDone', statements: 2, failed: true, elapsedMs: 4, txStatus: 'idle' },
@@ -81,7 +81,7 @@ describe('ResultSet', () => {
   it('treats a closed cursor as the end of the rows, not as a failure', () => {
     const rs = run([
       { event: 'statementStart', index: 0, verb: 'SELECT' },
-      { event: 'columns', index: 0, columns: [{ name: 'a', typeName: 'int4', typeOid: 23 }] },
+      { event: 'columns', index: 0, columns: [{ name: 'a', typeName: 'int4', typeOid: 23, tableOid: 0, columnId: 0 }] },
       { event: 'rows', index: 0, rows: [['1']] },
       done({ hasMore: true, cursorId: 9 }),
     ]);

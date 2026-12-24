@@ -16,6 +16,7 @@ import type {
   SavedQuery,
   TableRequest,
 } from '../api/types';
+import { type ResultSource, fromRelationRow, resolveSource, toRelationRow } from '../lib/resultSource';
 import { ResultSet } from '../lib/results';
 import {
   type Staging,
@@ -45,6 +46,8 @@ export interface QueryTab {
   results: ResultSet;
   runBase: number;
   dirty: boolean;
+  staging: Staging;
+  stagedTable: { schema: string; table: string } | null;
 }
 
 export interface TableTab {
@@ -137,6 +140,7 @@ interface AppStore {
   selectCell(tabId: string, row: number | null, col?: number): void;
   setColumnWidth(tabId: string, column: string, width: number): void;
   stageLoadedCell(tabId: string, loadedIndex: number, col: number, input: CellInput): void;
+  stageResultEdit(tabId: string, schema: string, table: string, fn: (s: Staging, relation: Relation) => Staging): void;
   stageInsertedCell(tabId: string, insertId: string, col: number, input: CellInput): void;
   revertLoadedCell(tabId: string, loadedIndex: number, col: number): void;
   toggleDeleteLoadedRow(tabId: string, loadedIndex: number): void;
@@ -178,7 +182,11 @@ export function relationOf(catalog: Catalog | undefined, schema: string, table: 
 }
 
 export function hasUnsavedChanges(tab: Tab): boolean {
-  return tab.kind === 'table' && countChanges(tab.staging).total > 0;
+  return countChanges(tab.staging).total > 0;
+}
+
+export function sourceTable(tab: Tab): { schema: string; table: string } | null {
+  return tab.kind === 'table' ? { schema: tab.schema, table: tab.table } : tab.stagedTable;
 }
 
 function payloadOf(e: unknown): ErrorPayload {
@@ -223,7 +231,10 @@ export const useApp = create<AppStore>()((set, get) => {
     }
   };
 
-  const currentRelation = (tab: TableTab): Relation | undefined => relationOf(get().active?.catalog, tab.schema, tab.table);
+  const currentRelation = (tab: Tab): Relation | undefined => {
+    const source = sourceTable(tab);
+    return source ? relationOf(get().active?.catalog, source.schema, source.table) : undefined;
+  };
 
   const setStaging = (tabId: string, fn: (s: Staging, relation: Relation) => Staging): void => {
     const tab = tabById(tabId);
@@ -238,23 +249,35 @@ export const useApp = create<AppStore>()((set, get) => {
     return t?.kind === 'table' ? t : undefined;
   };
 
-  const patchRowsAfterSave = (tab: TableTab, relation: Relation, outcome: Extract<ApplyOutcome, { status: 'saved' }>): boolean => {
+  const stagingTab = (tabId: string): Tab | undefined => {
+    const t = tabById(tabId);
+    return t && sourceTable(t) ? t : undefined;
+  };
+
+  const patchRowsAfterSave = (tab: Tab, relation: Relation, outcome: Extract<ApplyOutcome, { status: 'saved' }>): boolean => {
     const store = tab.results.shown?.store;
     if (!store) return false;
     let needsReload = false;
+    let source: ResultSource | null = null;
+    if (tab.kind === 'query') {
+      const resolved = resolveSource(tab.results.shown?.columns ?? [], get().active?.catalog, false);
+      if (!resolved.source || resolved.source.relation.oid !== relation.oid) return false;
+      source = resolved.source;
+    }
+    const keyOfRow = (row: Row): string => rowKeyOf(relation, source ? toRelationRow(source, row) : row);
     const byKey = new Map<string, number>();
-    store.rows.forEach((row, i) => byKey.set(rowKeyOf(relation, row), i));
+    store.rows.forEach((row, i) => byKey.set(keyOfRow(row), i));
     const toRemove: number[] = [];
     const inserted: Row[] = [];
     for (const applied of outcome.changes) {
       if (applied.kind === 'update') {
         const index = byKey.get(applied.id.slice(2));
-        if (applied.row && index !== undefined) store.replaceAt(index, applied.row);
+        if (applied.row && index !== undefined) store.replaceAt(index, source ? fromRelationRow(source, store.rows[index]!, applied.row) : applied.row);
         else needsReload = true;
       } else if (applied.kind === 'delete') {
         const index = byKey.get(applied.id.slice(2));
         if (index !== undefined) toRemove.push(index);
-      } else if (applied.row) {
+      } else if (applied.row && !source) {
         inserted.push(applied.row);
       } else {
         needsReload = true;
@@ -418,6 +441,8 @@ export const useApp = create<AppStore>()((set, get) => {
         results: newResults(),
         runBase: 0,
         dirty: false,
+        staging: emptyStaging(),
+        stagedTable: null,
       };
       set((s) => ({ tabs: [...s.tabs, tab], activeTabId: id, paletteOpen: false }));
       return id;
@@ -461,7 +486,7 @@ export const useApp = create<AppStore>()((set, get) => {
       const tab = tabById(id);
       if (!tab) return;
       if (hasUnsavedChanges(tab)) {
-        const n = tab.kind === 'table' ? countChanges(tab.staging).total : 0;
+        const n = countChanges(tab.staging).total;
         const ok = await get().askConfirm({
           title: `Close ${tab.title}?`,
           message: `${n} unsaved ${n === 1 ? 'change' : 'changes'} will be lost.`,
@@ -503,6 +528,17 @@ export const useApp = create<AppStore>()((set, get) => {
       if (sql.trim() === '') {
         get().showToast('There is nothing to run.');
         return;
+      }
+      const pending = countChanges(tab.staging).total;
+      if (pending > 0) {
+        const ok = await get().askConfirm({
+          title: 'Run and discard the edits?',
+          message: `${pending} unsaved ${pending === 1 ? 'edit' : 'edits'} in ${tab.title} will be lost when the result is replaced.`,
+          confirmLabel: 'Discard and run',
+          danger: true,
+        });
+        if (!ok) return;
+        updateTab<QueryTab>(tabId, { staging: emptyStaging(), stagedTable: null });
       }
       updateTab<QueryTab>(tabId, { runBase: base });
       editorFor(tabId)?.showError(null);
@@ -642,6 +678,18 @@ export const useApp = create<AppStore>()((set, get) => {
       setStaging(tabId, (s, relation) => stageCell(s, relation, row, col, input));
     },
 
+    stageResultEdit(tabId, schema, table, fn) {
+      const tab = tabById(tabId);
+      const relation = relationOf(get().active?.catalog, schema, table);
+      if (tab?.kind !== 'query' || !relation) return;
+      if (tab.stagedTable && (tab.stagedTable.schema !== schema || tab.stagedTable.table !== table) && countChanges(tab.staging).total > 0) {
+        get().showToast(`Save or discard the edits to ${tab.stagedTable.schema}.${tab.stagedTable.table} before editing another table.`);
+        return;
+      }
+      const staging = fn(tab.staging, relation);
+      updateTab<QueryTab>(tabId, { staging, stagedTable: countChanges(staging).total > 0 ? { schema, table } : null });
+    },
+
     stageInsertedCell(tabId, insertId, col, input) {
       setStaging(tabId, (s) => setInsertCell(s, insertId, col, input));
     },
@@ -672,7 +720,7 @@ export const useApp = create<AppStore>()((set, get) => {
     },
 
     async discardChanges(tabId) {
-      const tab = tableTab(tabId);
+      const tab = tabById(tabId);
       if (!tab) return;
       const n = countChanges(tab.staging).total;
       if (n === 0) return;
@@ -682,19 +730,20 @@ export const useApp = create<AppStore>()((set, get) => {
         confirmLabel: 'Discard changes',
         danger: true,
       });
-      if (ok) updateTab<TableTab>(tabId, { staging: emptyStaging() });
+      if (ok) updateTab(tabId, { staging: emptyStaging(), ...(tab.kind === 'query' ? { stagedTable: null } : {}) });
     },
 
     async reviewChanges(tabId) {
-      const tab = tableTab(tabId);
+      const tab = stagingTab(tabId);
+      const source = tab && sourceTable(tab);
       const active = get().active;
       const relation = tab && currentRelation(tab);
-      if (!tab || !active || !relation) return;
+      if (!tab || !source || !active || !relation) return;
       const changes = toChanges(tab.staging, relation);
       if (changes.length === 0) return;
       set({ review: { tabId, changes, plan: null, planError: null, saving: false, outcome: null } });
       try {
-        const plan = await backend().changesPreview(active.connection.id, tab.schema, tab.table, changes);
+        const plan = await backend().changesPreview(active.connection.id, source.schema, source.table, changes);
         set((s) => (s.review?.tabId === tabId ? { review: { ...s.review, plan } } : {}));
       } catch (e) {
         set((s) => (s.review?.tabId === tabId ? { review: { ...s.review, planError: payloadOf(e) } } : {}));
@@ -703,10 +752,10 @@ export const useApp = create<AppStore>()((set, get) => {
 
     async dropReviewChange(changeId) {
       const review = get().review;
-      const tab = review && tableTab(review.tabId);
+      const tab = review && stagingTab(review.tabId);
       if (!review || !tab) return;
       const staging = dropChange(tab.staging, changeId);
-      updateTab<TableTab>(tab.id, { staging });
+      updateTab(tab.id, { staging, ...(tab.kind === 'query' && countChanges(staging).total === 0 ? { stagedTable: null } : {}) });
       if (countChanges(staging).total === 0) {
         set({ review: null });
         return;
@@ -716,19 +765,24 @@ export const useApp = create<AppStore>()((set, get) => {
 
     async saveReviewed() {
       const review = get().review;
-      const tab = review && tableTab(review.tabId);
+      const tab = review && stagingTab(review.tabId);
+      const source = tab && sourceTable(tab);
       const relation = tab && currentRelation(tab);
-      if (!review || !review.plan || !tab || !relation || review.saving) return;
+      if (!review || !review.plan || !tab || !source || !relation || review.saving) return;
       set({ review: { ...review, saving: true, outcome: null } });
       try {
         const sessionId = await ensureSession(tab.id);
-        const outcome = await backend().changesApply(sessionId, tab.schema, tab.table, review.changes, review.plan.hash);
+        const outcome = await backend().changesApply(sessionId, source.schema, source.table, review.changes, review.plan.hash);
         if (outcome.status === 'saved') {
           const patched = patchRowsAfterSave(tab, relation, outcome);
-          updateTab<TableTab>(tab.id, { staging: emptyStaging(), selectedRow: null });
+          if (tab.kind === 'table') updateTab<TableTab>(tab.id, { staging: emptyStaging(), selectedRow: null });
+          else updateTab<QueryTab>(tab.id, { staging: emptyStaging(), stagedTable: null });
           set({ review: null });
-          get().showToast(`Saved ${outcome.changes.length} ${outcome.changes.length === 1 ? 'change' : 'changes'} to ${tab.title}`);
-          if (!patched) void get().loadTable(tab.id);
+          get().showToast(`Saved ${outcome.changes.length} ${outcome.changes.length === 1 ? 'change' : 'changes'} to ${source.table}`);
+          if (!patched) {
+            if (tab.kind === 'table') void get().loadTable(tab.id);
+            else get().showToast(`Saved ${outcome.changes.length} ${outcome.changes.length === 1 ? 'change' : 'changes'} to ${source.table}. Run the query again to see the new values.`);
+          }
         } else {
           set((s) => (s.review ? { review: { ...s.review, saving: false, outcome } } : {}));
         }
@@ -741,15 +795,15 @@ export const useApp = create<AppStore>()((set, get) => {
 
     async rebaseConflict() {
       const review = get().review;
-      const tab = review && tableTab(review.tabId);
+      const tab = review && stagingTab(review.tabId);
       if (!review || !tab || review.outcome?.status !== 'conflict') return;
       const { changeId, current } = review.outcome;
       if (current && changeId.startsWith('u:')) {
-        updateTab<TableTab>(tab.id, { staging: rebaseUpdate(tab.staging, changeId.slice(2), current) });
+        updateTab(tab.id, { staging: rebaseUpdate(tab.staging, changeId.slice(2), current) });
       } else {
-        updateTab<TableTab>(tab.id, { staging: dropChange(tab.staging, changeId) });
+        updateTab(tab.id, { staging: dropChange(tab.staging, changeId) });
       }
-      const fresh = tableTab(tab.id);
+      const fresh = stagingTab(tab.id);
       if (!fresh || countChanges(fresh.staging).total === 0) {
         set({ review: null });
         return;

@@ -222,7 +222,7 @@ test('runs a query, shows the result, and reports a syntax error where it is', a
   await expect(grid.locator('.grid-row')).toHaveCount(10);
   await expect(page.locator('.result-head')).toContainText('Statement 1, 10 rows shown');
   await expect(page.locator('.statusbar')).toContainText('No open transaction');
-  await expect(page.locator('.statusbar')).toContainText('Results are read-only. Open a table to edit rows');
+  await expect(page.locator('.statusbar')).toContainText('Read-only. This result is computed');
   await expect(grid.getByRole('columnheader', { name: 'country' })).toBeVisible();
   await page.screenshot({ path: `${SHOTS}/06-query.png` });
 
@@ -491,7 +491,7 @@ test.describe('the grid answers a real keyboard and the native Copy command', ()
     await expect(cell(page, '90410', 5)).toHaveClass(/edited/);
   });
 
-  test('a query result says it is read-only instead of ignoring the double-click, and still copies', async ({ page }) => {
+  test('a computed query result says why it is read-only instead of ignoring the double-click, and still copies', async ({ page }) => {
     await connect(page);
     await page.locator('.cm-content').click();
     await page.keyboard.type('select 1 as one');
@@ -500,9 +500,46 @@ test.describe('the grid answers a real keyboard and the native Copy command', ()
     await expect(result.locator('.grid-row')).toHaveCount(1);
     const first = result.locator('.grid-row [data-col="0"]');
     await first.dblclick();
-    await expect(page.getByRole('status').filter({ hasText: 'Query results are read-only' })).toBeVisible();
+    await expect(page.getByRole('status').filter({ hasText: 'This result is computed' })).toBeVisible();
     await page.keyboard.press('Meta+c');
     await expect.poll(() => lastCopied(page)).toBe(await first.innerText());
+  });
+
+  test('a query result that comes from one table can be edited, copied and saved', async ({ page }) => {
+    await connect(page);
+    await page.locator('.cm-content').click();
+    await page.keyboard.type('select * from orders');
+    await page.keyboard.press('Meta+Enter');
+    const result = page.getByRole('grid', { name: 'Query result' });
+    await expect(result.locator('.grid-row')).not.toHaveCount(0);
+    await expect(page.locator('.statusbar')).toContainText('Editable: public.orders');
+
+    const status = cell(page, '90410', 2);
+    await status.click();
+    await page.keyboard.press('Meta+c');
+    await expect.poll(() => lastCopied(page)).toBe(await status.innerText());
+
+    await status.dblclick();
+    await result.getByLabel('status').selectOption('refunded');
+    await expect(status).toHaveText('refunded');
+    await expect(status).toHaveClass(/edited/);
+    await expect(page.getByRole('tab', { name: /Query 1/ })).toContainText('1 edit');
+    await page.keyboard.press('Meta+c');
+    await expect.poll(() => lastCopied(page)).toBe('refunded');
+
+    await cell(page, '90407', 0).click();
+    await page.keyboard.press('Delete');
+    await expect(page.locator('.grid-row.deleted')).toHaveCount(1);
+
+    await page.getByRole('button', { name: /Review 2 changes/ }).click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toContainText('Review 2 changes to orders');
+    await expect(dialog).toContainText('update public.orders');
+    await dialog.getByRole('button', { name: /^Save 2 changes/ }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(status).toHaveText('refunded');
+    await expect(status).not.toHaveClass(/edited/);
+    await expect(page.locator('.grid-row.deleted')).toHaveCount(0);
   });
 
   test('a clipboard that refuses is reported, never silent', async ({ page }) => {

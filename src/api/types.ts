@@ -65,6 +65,7 @@ export type TypeKind = 'base' | 'enum' | 'domain' | 'composite' | 'range' | 'arr
 
 export interface CatalogColumn {
   name: string;
+  num: number;
   quoted?: string;
   typeName: string;
   typeOid: number;
@@ -118,6 +119,8 @@ export interface ColumnInfo {
   name: string;
   typeName: string;
   typeOid: number;
+  tableOid: number;
+  columnId: number;
 }
 
 export interface DbErrorInfo {

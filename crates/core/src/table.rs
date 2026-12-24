@@ -142,6 +142,7 @@ mod tests {
 
     pub(crate) fn col(name: &str, ty: &str, pk: bool) -> Column {
         Column {
+            num: 0,
             name: name.into(),
             qname: if name.chars().all(|c| c.is_ascii_lowercase() || c == '_') {
                 name.into()

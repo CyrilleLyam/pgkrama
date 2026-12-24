@@ -1,11 +1,15 @@
-import { type PointerEvent, useEffect, useMemo, useRef, useState } from 'react';
-import type { ErrorPayload } from '../api/types';
+import { type KeyboardEvent, type PointerEvent, useEffect, useMemo, useRef, useState } from 'react';
+import type { CellInput, ErrorPayload, Row } from '../api/types';
 import { toCsv, toTsv } from '../lib/csv';
+import { isReadOnlyColumn, whyReadOnly } from '../lib/editable';
 import { formatCount, formatDuration, isNumericType, plural } from '../lib/format';
+import { resolveSource, toRelationRow } from '../lib/resultSource';
 import { type StatementResult, useResultSet } from '../lib/results';
 import { RowStore, useRowStore } from '../lib/rowStore';
+import { countChanges, emptyStaging, loadedCell, rowKeyOf, rowStatus, stageCell, stageDelete, unstageDelete } from '../lib/staging';
 import { copyAndTell } from '../state/clipboard';
 import { type QueryTab, useApp } from '../state/store';
+import { CellEditor } from './CellEditor';
 import { type CopyScope, Grid, type GridColumn, type RowModel, fitColumns } from './Grid';
 import { SqlEditor } from './SqlEditor';
 
@@ -48,10 +52,27 @@ export function ErrorBanner({ error, prefix = '' }: { error: ErrorPayload; prefi
   );
 }
 
-function ResultGrid({ statement, tabId }: { statement: StatementResult; tabId: string }) {
+function ResultGrid({ statement, tab }: { statement: StatementResult; tab: QueryTab }) {
   useRowStore(statement.store);
+  const tabId = tab.id;
   const [selected, setSelected] = useState<{ row: number; col: number } | null>(null);
+  const [editing, setEditing] = useState<{ row: number; col: number; typed?: string } | null>(null);
   const [widths, setWidths] = useState<Record<string, number>>({});
+  const wrapper = useRef<HTMLDivElement>(null);
+  const catalog = useApp((s) => s.active?.catalog);
+  const readOnlyConnection = useApp((s) => s.active?.connection.config.readOnly ?? false);
+  const stage = useApp((s) => s.stageResultEdit);
+
+  const outcome = useMemo(() => resolveSource(statement.columns, catalog, readOnlyConnection), [statement.columns, catalog, readOnlyConnection]);
+  const source = outcome.source;
+  const relation = source?.relation ?? null;
+  const staging = relation && tab.stagedTable?.schema === relation.schema && tab.stagedTable.table === relation.name ? tab.staging : emptyStaging();
+
+  const focusGrid = () =>
+    requestAnimationFrame(() => {
+      if (wrapper.current?.querySelector('.cell-editor')) return;
+      wrapper.current?.querySelector<HTMLElement>('.grid')?.focus();
+    });
 
   const sampled = Math.min(statement.store.length, 100);
   const fitted = useMemo(
@@ -66,43 +87,134 @@ function ResultGrid({ statement, tabId }: { statement: StatementResult; tabId: s
     numeric: isNumericType(c.typeName),
   }));
 
-  const model = (i: number): RowModel => ({
-    label: String(i + 1),
-    state: null,
-    cell: (c) => ({ text: statement.store.rows[i]?.[c] ?? null }),
-  });
+  const fullRow = (index: number): Row | null => {
+    const row = statement.store.rows[index];
+    return row && source ? toRelationRow(source, row) : null;
+  };
+
+  const model = (i: number): RowModel => {
+    const row = statement.store.rows[i];
+    if (!row) return { label: String(i + 1), state: null, cell: () => ({ text: null }) };
+    if (!source || !relation) return { label: String(i + 1), state: null, cell: (c) => ({ text: row[c] ?? null }) };
+    const full = toRelationRow(source, row);
+    const key = rowKeyOf(relation, full);
+    const status = rowStatus(staging, key);
+    return {
+      label: status === 'deleted' ? '−' : status === 'edited' ? '•' : String(i + 1),
+      state: status === 'deleted' ? 'deleted' : null,
+      cell: (c) => {
+        const target = source.map[c] ?? -1;
+        if (target < 0) return { text: row[c] ?? null };
+        const v = loadedCell(staging, key, full, target);
+        return v.usesDefault ? { text: null, defaultText: 'default', edited: true } : { text: v.value, edited: v.edited };
+      },
+    };
+  };
+
+  const shownText = (index: number, col: number): string | null => {
+    const row = statement.store.rows[index];
+    if (!row) return null;
+    const full = fullRow(index);
+    const target = source?.map[col] ?? -1;
+    if (!full || !relation || target < 0) return row[col] ?? null;
+    return loadedCell(staging, rowKeyOf(relation, full), full, target).value;
+  };
 
   const copyText = (scope: CopyScope): string | null => {
     if (!selected) return null;
     const row = statement.store.rows[selected.row];
     if (!row) return null;
-    return scope === 'row' ? toTsv([row]) : (row[selected.col] ?? '');
+    if (scope === 'row') return toTsv([row.map((_, c) => shownText(selected.row, c))]);
+    return shownText(selected.row, selected.col) ?? '';
   };
 
-  const explainReadOnly = (_row: number, _col: number, typed?: string) => {
-    if (typed === undefined) {
-      useApp.getState().showToast('Query results are read-only. Open the table from the sidebar, or press ⌘P, to edit its rows.');
-    }
+  const startEdit = (row: number, col: number, typed?: string) => {
+    const toast = (message: string) => {
+      if (typed === undefined) useApp.getState().showToast(message);
+    };
+    if (!source || !relation) return toast(outcome.reason ?? 'Query results are read-only.');
+    const target = source.map[col] ?? -1;
+    const column = relation.columns[target];
+    if (!column) return toast('This column does not come from the table, so it cannot be edited.');
+    const full = fullRow(row);
+    if (!full) return;
+    if (rowStatus(staging, rowKeyOf(relation, full)) === 'deleted') return;
+    if (isReadOnlyColumn(column)) return toast(whyReadOnly(column));
+    setEditing({ row, col, typed });
+  };
+
+  const commit = (row: number, col: number, input: CellInput, move?: 'right' | 'down') => {
+    const full = fullRow(row);
+    const target = source?.map[col] ?? -1;
+    if (relation && full && target >= 0) stage(tabId, relation.schema, relation.name, (s, rel) => stageCell(s, rel, full, target, input));
+    setEditing(null);
+    if (move === 'right') setSelected({ row, col: Math.min(statement.columns.length - 1, col + 1) });
+    else if (move === 'down') setSelected({ row: Math.min(statement.store.length - 1, row + 1), col });
+    focusGrid();
+  };
+
+  const onKey = (e: KeyboardEvent<HTMLDivElement>): boolean => {
+    if ((e.key !== 'Delete' && e.key !== 'Backspace') || e.metaKey) return false;
+    if (!selected || !source || !relation) return false;
+    const full = fullRow(selected.row);
+    if (!full) return false;
+    const key = rowKeyOf(relation, full);
+    stage(tabId, relation.schema, relation.name, (s, rel) => (s.deletes.has(key) ? unstageDelete(s, key) : stageDelete(s, rel, full)));
+    return true;
   };
 
   return (
-    <Grid
-      label="Query result"
-      columns={columns}
-      rowCount={statement.store.length}
-      version={statement.store.getVersion()}
-      row={model}
-      selectedRow={selected?.row ?? null}
-      selectedCol={selected?.col ?? null}
-      editing={null}
-      onSelect={(row, col) => setSelected({ row, col })}
-      onResize={(col, width) => setWidths((w) => ({ ...w, [`${col}`]: width }))}
-      onNearEnd={() => void useApp.getState().fetchMore(tabId)}
-      onActivate={explainReadOnly}
-      copyText={copyText}
-      empty={statement.status === 'running' ? 'Waiting for the first rows…' : 'This statement returned no rows.'}
-    />
+    <div ref={wrapper} style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
+      <Grid
+        label="Query result"
+        columns={columns}
+        rowCount={statement.store.length}
+        version={statement.store.getVersion() + countChanges(staging).total * 1000003}
+        row={model}
+        selectedRow={selected?.row ?? null}
+        selectedCol={selected?.col ?? null}
+        editing={editing}
+        renderEditor={(row, col) => {
+          const column = relation?.columns[source?.map[col] ?? -1];
+          if (!column) return null;
+          return (
+            <CellEditor
+              column={column}
+              initial={shownText(row, col)}
+              typed={editing?.typed}
+              onCommit={(input, move) => commit(row, col, input, move)}
+              onCancel={() => {
+                setEditing(null);
+                focusGrid();
+              }}
+            />
+          );
+        }}
+        onSelect={(row, col) => {
+          setEditing(null);
+          setSelected({ row, col });
+        }}
+        onResize={(col, width) => setWidths((w) => ({ ...w, [`${col}`]: width }))}
+        onNearEnd={() => void useApp.getState().fetchMore(tabId)}
+        onActivate={startEdit}
+        onKey={onKey}
+        copyText={copyText}
+        empty={statement.status === 'running' ? 'Waiting for the first rows…' : 'This statement returned no rows.'}
+      />
+    </div>
   );
+}
+
+function ResultEditStatus({ statement, tab }: { statement: StatementResult; tab: QueryTab }) {
+  const catalog = useApp((s) => s.active?.catalog);
+  const readOnlyConnection = useApp((s) => s.active?.connection.config.readOnly ?? false);
+  const outcome = useMemo(() => resolveSource(statement.columns, catalog, readOnlyConnection), [statement.columns, catalog, readOnlyConnection]);
+  if (outcome.source) {
+    const { relation } = outcome.source;
+    const n = countChanges(tab.staging).total;
+    return <span>{n > 0 ? `Editing ${relation.schema}.${relation.name}: ${n} unsaved, review them in the toolbar` : `Editable: ${relation.schema}.${relation.name}. Double-click a cell to edit`}</span>;
+  }
+  return <span title={outcome.reason}>Read-only. {outcome.reason}</span>;
 }
 
 function ResultsPanel({ tab }: { tab: QueryTab }) {
@@ -192,7 +304,7 @@ function ResultsPanel({ tab }: { tab: QueryTab }) {
       )}
 
       {statement?.hasResultSet ? (
-        <ResultGrid statement={statement} tabId={tab.id} />
+        <ResultGrid statement={statement} tab={tab} />
       ) : statement && statement.status === 'done' ? (
         <div className="command-result">
           <strong>{statement.verb || 'Statement'}</strong> finished
@@ -221,7 +333,7 @@ function ResultsPanel({ tab }: { tab: QueryTab }) {
             {statement.fetching ? 'Loading…' : 'Load more'}
           </button>
         )}
-        {statement?.hasResultSet && <span>Results are read-only. Open a table to edit rows</span>}
+        {statement?.hasResultSet && <ResultEditStatus statement={statement} tab={tab} />}
       </div>
     </>
   );

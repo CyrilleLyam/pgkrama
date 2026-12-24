@@ -67,6 +67,7 @@ pub enum Identity {
 #[serde(rename_all = "camelCase")]
 pub struct Column {
     pub name: String,
+    pub num: i16,
     #[serde(skip)]
     pub qname: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -259,7 +260,7 @@ async fn load_in_transaction(client: &Client) -> Result<(Vec<SchemaInfo>, Vec<Re
     let column_rows = client
         .query(
             &format!(
-                "SELECT a.attrelid::int8 AS rel, a.attname::text AS name, quote_ident(a.attname) AS qname,
+                "SELECT a.attrelid::int8 AS rel, a.attnum AS num, a.attname::text AS name, quote_ident(a.attname) AS qname,
                         COALESCE(et.typname::text || '[]', t.typname::text) AS type_name,
                         format_type(a.atttypid, a.atttypmod) AS type_sql,
                         a.atttypid::int8 AS type_oid, t.typtype::text AS typtype,
@@ -296,6 +297,7 @@ async fn load_in_transaction(client: &Client) -> Result<(Vec<SchemaInfo>, Vec<Re
         let name: String = r.get("name");
         let qname: String = r.get("qname");
         relations[idx].columns.push(Column {
+            num: r.get("num"),
             quoted: (qname != name).then(|| qname.clone()),
             name,
             qname,

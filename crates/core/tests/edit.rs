@@ -824,3 +824,20 @@ async fn fetch_rows_finds_rows_by_key_in_the_order_asked() {
     assert!(got.iter().all(Option::is_some));
     w.fx.cleanup().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn result_columns_name_the_table_and_column_they_came_from() {
+    let db = db_or_skip!();
+    let (w, rel) = orders(&db).await;
+    let sink =
+        run(&w.reader, &format!("select status as renamed, id, id + 1 as computed from {}.orders", w.fx.schema)).await;
+    let columns = sink.columns().expect("a result set");
+    let attnum = |name: &str| rel.column(name).unwrap().num;
+
+    assert_eq!(columns[0].table_oid, rel.oid);
+    assert_eq!(columns[0].column_id, attnum("status"), "an alias still points at the real column");
+    assert_eq!(columns[1].column_id, attnum("id"));
+    assert_eq!(columns[2].table_oid, 0, "a computed column has no origin");
+    assert_eq!(columns[2].column_id, 0);
+    w.fx.cleanup().await;
+}

@@ -138,6 +138,8 @@ fn columns_of(stmt: &Statement) -> Vec<ColumnInfo> {
             name: c.name().to_string(),
             type_name: c.type_().name().to_string(),
             type_oid: c.type_().oid(),
+            table_oid: c.table_oid().unwrap_or(0),
+            column_id: c.column_id().unwrap_or(0),
         })
         .collect()
 }
@@ -500,7 +502,13 @@ impl Session {
                     SimpleQueryMessage::RowDescription(desc) if !announced => {
                         let cols = desc
                             .iter()
-                            .map(|c| ColumnInfo { name: c.name().to_string(), type_name: String::new(), type_oid: 0 })
+                            .map(|c| ColumnInfo {
+                                name: c.name().to_string(),
+                                type_name: String::new(),
+                                type_oid: 0,
+                                table_oid: 0,
+                                column_id: 0,
+                            })
                             .collect();
                         sink.emit(QueryEvent::Columns { index, columns: cols });
                         announced = true;

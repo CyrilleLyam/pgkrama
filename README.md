@@ -65,7 +65,7 @@ The first build compiles Tauri and takes a few minutes.
 | ⌘S | Table: review changes. Query: save the query |
 | ⌘I | Add a row |
 | ⌘C / ⇧⌘C | Copy the selected cell / the whole row as tab-separated text. Edit → Copy copies the cell |
-| ↩, F2, or just start typing | Edit the selected cell (tables only; query results are read-only) |
+| ↩, F2, or just start typing | Edit the selected cell (tables, and query results that select one table's rows including its primary key) |
 | Space | Show or hide the row details |
 | Delete | Mark the selected row for deletion |
 | ⌘R | Reload the table |
@@ -103,8 +103,8 @@ Be clear about these before relying on the app:
 - **The grid has not been tried by a person on a very large real database.** The numbers in
   [docs/spike-results.md](docs/spike-results.md) come from automated runs.
 - Later, as planned: SSH tunnels, query plans, import and export (`COPY ... STDIN/STDOUT` is
-  refused with a clear message), Windows and Linux builds, other databases. Editing arbitrary
-  query results, and editing primary key columns, are not supported.
+  refused with a clear message), Windows and Linux builds, other databases. Editing query results
+  that combine tables or are computed, and editing primary key columns, are not supported.
 - Known limitation: the grid keeps the loaded rows in memory, and one very large cell is not
   truncated.
 

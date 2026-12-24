@@ -87,7 +87,7 @@ export function mockBackend(): Backend {
       }),
     );
 
-  const columnsOf = (rel: Relation): ColumnInfo[] => rel.columns.map((c) => ({ name: c.name, typeName: c.typeName, typeOid: 0 }));
+  const columnsOf = (rel: Relation): ColumnInfo[] => rel.columns.map((c) => ({ name: c.name, typeName: c.typeName, typeOid: 0, tableOid: rel.oid, columnId: c.num }));
 
   async function stream(sessionId: string, index: number, columns: ColumnInfo[], rows: Row[], verb: string, onEvent: EventHandler, started: number) {
     const s = session(sessionId);
@@ -234,14 +234,14 @@ export function mockBackend(): Backend {
           failed = true;
         } else if ((m = /generate_series\(\s*1\s*,\s*([\d_]+)\s*\)/.exec(lower))) {
           const n = Math.min(5_000_000, Number(m[1]!.replace(/_/g, '')));
-          await stream(sessionId, index, [{ name: 'g', typeName: 'int8', typeOid: 20 }], Array.from({ length: n }, (_, i) => [String(i + 1)]), 'SELECT', onEvent, started);
+          await stream(sessionId, index, [{ name: 'g', typeName: 'int8', typeOid: 20, tableOid: 0, columnId: 0 }], Array.from({ length: n }, (_, i) => [String(i + 1)]), 'SELECT', onEvent, started);
         } else if (/pg_sleep/.test(lower)) {
           onEvent({ event: 'statementStart', index, verb });
           for (let waited = 0; waited < 60_000 && !s.cancelled; waited += 25) await wait(25);
           onEvent({ event: 'error', index, error: dbError('57014', 'canceling statement due to user request') });
           failed = true;
         } else if (/from\s+customers/.test(lower)) {
-          await stream(sessionId, index, [{ name: 'name', typeName: 'text', typeOid: 25 }, { name: 'country', typeName: 'text', typeOid: 25 }, { name: 'orders', typeName: 'int8', typeOid: 20 }, { name: 'spent', typeName: 'numeric', typeOid: 1700 }], TOP_CUSTOMERS, 'SELECT', onEvent, started);
+          await stream(sessionId, index, [{ name: 'name', typeName: 'text', typeOid: 25, tableOid: 0, columnId: 0 }, { name: 'country', typeName: 'text', typeOid: 25, tableOid: 0, columnId: 0 }, { name: 'orders', typeName: 'int8', typeOid: 20, tableOid: 0, columnId: 0 }, { name: 'spent', typeName: 'numeric', typeOid: 1700, tableOid: 0, columnId: 0 }], TOP_CUSTOMERS, 'SELECT', onEvent, started);
         } else if (/from\s+orders/.test(lower)) {
           await stream(sessionId, index, columnsOf(relation('public', 'orders')), orders, 'SELECT', onEvent, started);
         } else if (/^(begin|start)/.test(lower)) {
@@ -253,7 +253,7 @@ export function mockBackend(): Backend {
           onEvent({ event: 'statementStart', index, verb });
           onEvent({ event: 'statementDone', index, verb, commandRows: 0, rowsReturned: 0, hasMore: false, cursorId: null, truncated: false, firstPageMs: 1, elapsedMs: 1, txStatus: s.tx });
         } else if (/^select\b/.test(lower)) {
-          await stream(sessionId, index, [{ name: '?column?', typeName: 'int4', typeOid: 23 }], [['1']], 'SELECT', onEvent, started);
+          await stream(sessionId, index, [{ name: '?column?', typeName: 'int4', typeOid: 23, tableOid: 0, columnId: 0 }], [['1']], 'SELECT', onEvent, started);
         } else {
           onEvent({ event: 'statementStart', index, verb });
           if (/raise notice/.test(lower)) onEvent({ event: 'notice', notice: { severity: 'NOTICE', code: '00000', message: 'hello from the server' } });

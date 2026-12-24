@@ -11,12 +11,12 @@ import { hintSinks, registerEditor, savedEditorStates } from '../state/editorReg
 import { type QueryTab, useApp } from '../state/store';
 
 const highlight = HighlightStyle.define([
-  { tag: tags.keyword, color: '#7a2e8a', fontWeight: '600' },
-  { tag: [tags.string, tags.special(tags.string)], color: '#8a4b00' },
-  { tag: tags.number, color: '#0b5f56' },
-  { tag: [tags.bool, tags.null], color: '#7a2e8a', fontWeight: '600' },
-  { tag: [tags.comment, tags.lineComment, tags.blockComment], color: '#697672', fontStyle: 'italic' },
-  { tag: tags.typeName, color: '#7a2e8a' },
+  { tag: tags.keyword, color: 'var(--kw)', fontWeight: '600' },
+  { tag: [tags.string, tags.special(tags.string)], color: 'var(--str)' },
+  { tag: tags.number, color: 'var(--num)' },
+  { tag: [tags.bool, tags.null], color: 'var(--kw)', fontWeight: '600' },
+  { tag: [tags.comment, tags.lineComment, tags.blockComment], color: 'var(--ink-5)', fontStyle: 'italic' },
+  { tag: tags.typeName, color: 'var(--kw)' },
 ]);
 
 const setErrorMark = StateEffect.define<number | null>();
@@ -108,12 +108,12 @@ function createState(tab: QueryTab): EditorState {
         '.cm-scroller': { overflow: 'auto' },
         '.cm-content': { padding: '14px 0' },
         '.cm-line': { padding: '0 16px 0 8px' },
-        '.cm-tooltip.cm-tooltip-autocomplete': { padding: '4px', border: '1px solid #b7c2bf', borderRadius: '8px', background: '#fff', boxShadow: '0 8px 20px rgba(23, 33, 31, 0.16)' },
+        '.cm-tooltip.cm-tooltip-autocomplete': { padding: '4px', border: '1px solid var(--tip-line)', borderRadius: '8px', background: 'var(--surface)', boxShadow: '0 8px 20px rgba(0, 0, 0, 0.25)' },
         '.cm-tooltip.cm-tooltip-autocomplete > ul': { fontFamily: 'inherit', fontSize: '12px', lineHeight: '18px', maxHeight: '14em' },
-        '.cm-tooltip.cm-tooltip-autocomplete > ul > li': { display: 'flex', justifyContent: 'space-between', gap: '16px', padding: '6px 10px', borderRadius: '6px', color: '#17211f' },
-        '.cm-tooltip.cm-tooltip-autocomplete > ul > li[aria-selected]': { background: '#cfe3e0', color: '#17211f', fontWeight: '600' },
-        '.cm-tooltip-autocomplete .cm-completionDetail': { marginLeft: 'auto', color: '#53605d', fontStyle: 'normal', fontWeight: '400' },
-        '.cm-tooltip-autocomplete .cm-completionMatchedText': { textDecoration: 'none', color: '#0b5f56' },
+        '.cm-tooltip.cm-tooltip-autocomplete > ul > li': { display: 'flex', justifyContent: 'space-between', gap: '16px', padding: '6px 10px', borderRadius: '6px', color: 'var(--ink)' },
+        '.cm-tooltip.cm-tooltip-autocomplete > ul > li[aria-selected]': { background: 'var(--select)', color: 'var(--ink)', fontWeight: '600' },
+        '.cm-tooltip-autocomplete .cm-completionDetail': { marginLeft: 'auto', color: 'var(--ink-3)', fontStyle: 'normal', fontWeight: '400' },
+        '.cm-tooltip-autocomplete .cm-completionMatchedText': { textDecoration: 'none', color: 'var(--num)' },
       }),
     ],
   });

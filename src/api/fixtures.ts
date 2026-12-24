@@ -3,6 +3,7 @@ import type { Catalog, CatalogColumn, ForeignKey, Relation, RelationKind, Row, S
 export function column(name: string, typeName: string, extra: Partial<CatalogColumn> = {}): CatalogColumn {
   return {
     name,
+    num: 0,
     typeName,
     typeOid: 0,
     typeKind: 'base',
@@ -33,7 +34,7 @@ export function table(
     ...(options.quotedName ? { quotedName: options.quotedName } : {}),
     kind,
     isPartition: false,
-    columns: columns.map((c) => ({ ...c, isPrimaryKey: primaryKey.includes(c.name) })),
+    columns: columns.map((c, i) => ({ ...c, num: i + 1, isPrimaryKey: primaryKey.includes(c.name) })),
     primaryKey,
     foreignKeys: options.foreignKeys ?? [],
     editable: (kind === 'table' || kind === 'partitioned') && primaryKey.length > 0,

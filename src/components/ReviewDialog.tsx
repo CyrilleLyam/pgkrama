@@ -2,7 +2,7 @@ import type { Change, ChangeKind, PlannedChange, Relation, Row } from '../api/ty
 import { plural } from '../lib/format';
 import { describeChange } from '../lib/staging';
 import { copyAndTell } from '../state/clipboard';
-import { type TableTab, relationOf, useApp } from '../state/store';
+import { type Tab, relationOf, sourceTable, useApp } from '../state/store';
 import { EnvBadge } from './EnvBadge';
 import { Modal } from './Modal';
 import { ErrorBanner } from './QueryView';
@@ -10,7 +10,7 @@ import { SqlCode } from './SqlCode';
 
 const ICON: Record<ChangeKind, string> = { update: '•', delete: '−', insert: '+' };
 
-function ConflictTable({ tab, relation, changeId, current }: { tab: TableTab; relation: Relation; changeId: string; current: Row }) {
+function ConflictTable({ tab, relation, changeId, current }: { tab: Tab; relation: Relation; changeId: string; current: Row }) {
   const staged = tab.staging.updates.get(changeId.slice(2));
   if (!staged) return null;
   const cell = (v: string | null | undefined) => (v === null || v === undefined ? <em>NULL</em> : v);
@@ -42,12 +42,13 @@ function ConflictTable({ tab, relation, changeId, current }: { tab: TableTab; re
 
 function Problem() {
   const review = useApp((s) => s.review)!;
-  const tab = useApp((s) => s.tabs.find((t) => t.id === review.tabId)) as TableTab | undefined;
+  const tab = useApp((s) => s.tabs.find((t) => t.id === review.tabId)) as Tab | undefined;
   const catalog = useApp((s) => s.active?.catalog);
   const rebase = useApp((s) => s.rebaseConflict);
   const outcome = review.outcome;
   if (!outcome || !tab) return null;
-  const relation = relationOf(catalog, tab.schema, tab.table);
+  const source = sourceTable(tab);
+  const relation = source ? relationOf(catalog, source.schema, source.table) : undefined;
 
   if (outcome.status === 'conflict') {
     const isUpdate = outcome.changeId.startsWith('u:');
@@ -78,7 +79,7 @@ function Problem() {
 
 export function ReviewDialog() {
   const review = useApp((s) => s.review);
-  const tab = useApp((s) => s.tabs.find((t) => t.id === s.review?.tabId)) as TableTab | undefined;
+  const tab = useApp((s) => s.tabs.find((t) => t.id === s.review?.tabId)) as Tab | undefined;
   const active = useApp((s) => s.active);
   const closeReview = useApp((s) => s.closeReview);
   const dropChange = useApp((s) => s.dropReviewChange);
@@ -86,7 +87,9 @@ export function ReviewDialog() {
   const cancel = useApp((s) => s.cancelRun);
   if (!review || !tab || !active) return null;
 
-  const relation = relationOf(active.catalog, tab.schema, tab.table);
+  const source = sourceTable(tab);
+  const relation = source ? relationOf(active.catalog, source.schema, source.table) : undefined;
+  const subject = source?.table ?? tab.title;
   const { connection } = active;
   const production = connection.environment === 'production';
   const total = review.changes.length;
@@ -101,9 +104,9 @@ export function ReviewDialog() {
   const saveLabel = review.saving ? 'Saving…' : production ? `Save ${plural(total, 'change')} to production` : `Save ${plural(total, 'change')}`;
 
   return (
-    <Modal label={`Review changes to ${tab.title}`} onClose={() => !review.saving && closeReview()}>
+    <Modal label={`Review changes to ${subject}`} onClose={() => !review.saving && closeReview()}>
       <div className="modal-head">
-        <h1>Review {plural(total, 'change')} to {tab.title}</h1>
+        <h1>Review {plural(total, 'change')} to {subject}</h1>
         <EnvBadge environment={connection.environment} />
         <span className="muted">{connection.name}, {connection.config.host}</span>
       </div>

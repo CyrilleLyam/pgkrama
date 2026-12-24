@@ -6,11 +6,13 @@ import { EnvBadge } from './EnvBadge';
 
 function QueryActions({ tab }: { tab: QueryTab }) {
   useResultSet(tab.results);
+  const edits = countChanges(tab.staging).total;
   const setHistory = useApp((s) => s.setHistory);
   const run = useApp((s) => s.runFromEditor);
   const cancel = useApp((s) => s.cancelRun);
   return (
     <>
+      {edits > 0 && <TableActions tab={tab} />}
       <button className="btn ghost" onClick={() => setHistory(!useApp.getState().historyOpen)}>
         History
       </button>
@@ -27,7 +29,7 @@ function QueryActions({ tab }: { tab: QueryTab }) {
   );
 }
 
-function TableActions({ tab }: { tab: TableTab }) {
+function TableActions({ tab }: { tab: TableTab | QueryTab }) {
   const review = useApp((s) => s.reviewChanges);
   const discard = useApp((s) => s.discardChanges);
   const n = countChanges(tab.staging).total;
@@ -37,7 +39,7 @@ function TableActions({ tab }: { tab: TableTab }) {
         Discard
       </button>
       <button className="btn primary" disabled={n === 0} onClick={() => void review(tab.id)}>
-        {n === 0 ? 'Review changes' : `Review ${n} ${n === 1 ? 'change' : 'changes'}`} <kbd>⌘S</kbd>
+        {n === 0 ? 'Review changes' : `Review ${n} ${n === 1 ? 'change' : 'changes'}`}{tab.kind === 'table' && <> <kbd>⌘S</kbd></>}
       </button>
     </>
   );

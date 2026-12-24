@@ -12,6 +12,10 @@ pub struct ColumnInfo {
     pub name: String,
     pub type_name: String,
     pub type_oid: u32,
+    #[serde(default)]
+    pub table_oid: u32,
+    #[serde(default)]
+    pub column_id: i16,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
